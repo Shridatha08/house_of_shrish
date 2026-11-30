@@ -5,3 +5,5 @@
 server/backups/
 backups/
 *.backup.json
+
+node_modules/
