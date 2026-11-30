@@ -429,6 +429,26 @@ function returnWalletCredit(data, order) {
   recordWallet(data, order.userId, order.walletApplied, 'order_cancelled', { orderId: order.id });
 }
 
+// A cancelled or refunded order is not a purchase, so the referral it paid out
+// is taken back from both sides. Without this, unverified sign-ups could order,
+// collect the reward, cancel for a refund and keep the credit. Never drives a
+// balance below zero, and lets a later genuine order earn the reward again.
+function reverseReferral(data, order) {
+  const credits = (data.walletEntries || []).filter((entry) =>
+    entry.orderId === order.id && !entry.reversedAt &&
+    (entry.reason === 'referral_joined' || entry.reason === 'referral_reward'));
+  if (credits.length === 0) return;
+  const reversedAt = new Date().toISOString();
+  for (const credit of credits) {
+    credit.reversedAt = reversedAt;
+    const holder = data.users.find((entry) => entry.id === credit.userId);
+    const amount = Math.min(credit.amount, Math.max(0, Number(holder?.walletBalance || 0)));
+    if (amount > 0) recordWallet(data, credit.userId, -amount, 'referral_reversed', { orderId: order.id });
+  }
+  const friend = data.users.find((entry) => entry.id === order.userId);
+  if (friend) delete friend.referralRewardedAt;
+}
+
 function publicUser(user) {
   return {
     id: user.id,
@@ -2717,6 +2737,7 @@ app.patch('/api/admin/orders/:id/status', async (req, res) => {
     order.paymentStatus = paymentStatus(order);
     deactivateSubscriptions(db.data, order);
     returnWalletCredit(db.data, order);
+    reverseReferral(db.data, order);
   }
   order.status = status;
   order.statusUpdatedAt = new Date().toISOString();
@@ -3284,6 +3305,7 @@ app.patch('/api/orders/:id/cancel', async (req, res) => {
   order.status = 'cancelled';
   deactivateSubscriptions(db.data, order);
   returnWalletCredit(db.data, order);
+  reverseReferral(db.data, order);
   order.cancelledAt = new Date().toISOString();
   await db.write();
   const { accessToken, ...safeOrder } = order;
@@ -3301,6 +3323,7 @@ app.post('/api/orders/:id/refund-request', async (req, res) => {
   order.paymentStatus = 'verified';
   order.status = 'refund_requested';
   deactivateSubscriptions(db.data, order);
+  reverseReferral(db.data, order);
   order.refundRequestedAt = new Date().toISOString();
   await db.write();
   const { accessToken, ...safeOrder } = order;

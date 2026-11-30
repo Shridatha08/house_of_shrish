@@ -14,6 +14,7 @@ const LABELS = {
   referral_joined: 'Joined with a referral code',
   order_payment: 'Used on an order',
   order_cancelled: 'Order cancelled, credit returned',
+  referral_reversed: 'Referral reward reversed, order cancelled',
   admin_adjustment: 'Adjusted by House of Shrish'
 };
 

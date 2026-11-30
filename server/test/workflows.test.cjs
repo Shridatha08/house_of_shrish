@@ -2043,6 +2043,58 @@ test('a referral pays out exactly once', async () => {
   assert.equal((app.state().walletEntries || []).filter((e) => e.reason === 'referral_reward').length, 1);
 });
 
+test('cancelling or refunding the rewarded order takes the referral back', async () => {
+  for (const undo of ['cancel', 'refund']) {
+    const app = application();
+    const code = (await app.request('get', '/api/auth/me')).body.user.referralCode;
+    const joined = await referredFriend(app, { code });
+    const token = { authorization: `Bearer ${joined.body.token}` };
+    const placeOrder = async () => {
+      const order = await app.request('post', '/api/orders', {
+        items: [{ id: 6, quantity: 1, customisation: '100g' }], customer
+      }, {}, token);
+      await verifyPayment(app, order.body.order.id, token);
+      return order.body.order.id;
+    };
+    const balances = () => {
+      const users = app.state().users;
+      return [users.find((u) => u.referralCode === code).walletBalance, users.find((u) => u.id === joined.body.user.id).walletBalance];
+    };
+
+    const first = await placeOrder();
+    assert.deepEqual(balances(), [50, 50]);
+
+    const undone = undo === 'cancel'
+      ? await app.request('patch', '/api/orders/:id/cancel', {}, { id: String(first) }, token)
+      : await app.request('post', '/api/orders/:id/refund-request', {}, { id: String(first) }, token);
+    assert.equal(undone.code, 200);
+    assert.deepEqual(balances(), [0, 0], `${undo} reverses both credits`);
+
+    await app.request('patch', '/api/admin/orders/:id/status', { status: undo === 'cancel' ? 'refund_requested' : 'refunded' }, { id: String(first) }, adminHeaders);
+    assert.equal(app.state().walletEntries.filter((e) => e.reason === 'referral_reversed').length, 2, 'reversed only once');
+
+    await placeOrder();
+    assert.deepEqual(balances(), [50, 50], 'a later genuine order earns it again');
+  }
+});
+
+test('a reversal never takes a wallet below zero', async () => {
+  const app = application();
+  const code = (await app.request('get', '/api/auth/me')).body.user.referralCode;
+  const joined = await referredFriend(app, { code });
+  const token = { authorization: `Bearer ${joined.body.token}` };
+  const order = await app.request('post', '/api/orders', {
+    items: [{ id: 6, quantity: 1, customisation: '100g' }], customer
+  }, {}, token);
+  await verifyPayment(app, order.body.order.id, token);
+  const referrer = app.state().users.find((u) => u.referralCode === code);
+  const spent = await app.request('post', '/api/admin/users/:id/wallet', { amount: -30, note: 'spent' }, { id: String(referrer.id) }, adminHeaders);
+  assert.equal(spent.code, 200);
+
+  await app.request('patch', '/api/orders/:id/cancel', {}, { id: String(order.body.order.id) }, token);
+  assert.equal(app.state().users.find((u) => u.id === referrer.id).walletBalance, 0);
+});
+
 test('a code has to exist, and cannot be your own', async () => {
   const app = application();
   const bogus = await referredFriend(app, { code: 'NOTACODE1' });
