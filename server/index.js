@@ -2692,7 +2692,13 @@ app.get('/api/admin/orders', async (req, res) => {
   res.json(db.data.orders
     .slice()
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .map(({ accessToken, ...order }) => order));
+    // The pin is customer-supplied and sets the delivery charge and radius
+    // check, so admins see its distance to compare with the written address.
+    .map(({ accessToken, ...order }) => {
+      const { lat, lng } = order.customer || {};
+      const hasPin = Number.isFinite(lat) && Number.isFinite(lng);
+      return { ...order, pinDistanceKm: hasPin ? Number(distanceFromKitchenKm(lat, lng).toFixed(1)) : null };
+    }));
 });
 
 // PATCH /api/admin/orders/:id/status - update fulfillment or refund status

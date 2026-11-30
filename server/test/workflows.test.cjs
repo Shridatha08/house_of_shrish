@@ -2043,6 +2043,20 @@ test('a referral pays out exactly once', async () => {
   assert.equal((app.state().walletEntries || []).filter((e) => e.reason === 'referral_reward').length, 1);
 });
 
+test('admins see how far each order\'s pin is from the kitchen', async () => {
+  const app = application();
+  const near = await purchase(app, 6);
+  const far = await app.request('post', '/api/orders', {
+    items: [{ id: 6, quantity: 1, customisation: '100g' }], customer: { ...customer, lat: 13.0344, lng: 77.6743 }
+  });
+
+  const listed = (await app.request('get', '/api/admin/orders', {}, {}, adminHeaders)).body;
+  const byId = new Map(listed.map((order) => [order.id, order]));
+  assert.equal(byId.get(near.body.order.id).pinDistanceKm, 0);
+  assert.equal(byId.get(far.body.order.id).pinDistanceKm, 6.7);
+  assert.equal(byId.get(far.body.order.id).deliveryCharge, 49);
+});
+
 test('cancelling or refunding the rewarded order takes the referral back', async () => {
   for (const undo of ['cancel', 'refund']) {
     const app = application();
