@@ -7,6 +7,10 @@ services:
     buildCommand: npm install
     startCommand: npm start
     envVars:
+      # Enables `trust proxy`, so rate limits key on each client's IP rather
+      # than Render's proxy address.
+      - key: NODE_ENV
+        value: production
       - key: ADMIN_KEY
         sync: false
       - key: MONGODB_URI
