@@ -8,7 +8,11 @@ import { notifyAdmins, notifyAllCustomers, notifyOrder, notifyUser, pushDiagnost
 
 const app = express();
 const PORT = process.env.PORT || 4000;
-if (process.env.NODE_ENV === 'production') app.set('trust proxy', 1);
+// On Render, X-Forwarded-For arrives as "<client-supplied>, <client>, <Cloudflare>,
+// <Render LB>", so the real client is 3 hops back. Trusting fewer puts every
+// customer in one rate-limit bucket; trusting more lets clients spoof their IP.
+// Render sets RENDER=true on its services.
+if (process.env.RENDER) app.set('trust proxy', 3);
 
 // Default receiving UPI ID; the admin can change it under Settings.
 const DEFAULT_UPI_ID = 'houseofshrish@ybl';

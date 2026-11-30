@@ -7,8 +7,8 @@ services:
     buildCommand: npm install
     startCommand: npm start
     envVars:
-      # Enables `trust proxy`, so rate limits key on each client's IP rather
-      # than Render's proxy address.
+      # Standard production flag for Express and dependencies. Client-IP
+      # trust is keyed on RENDER instead (see server/index.js).
       - key: NODE_ENV
         value: production
       - key: ADMIN_KEY
