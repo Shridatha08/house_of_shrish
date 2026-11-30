@@ -72,6 +72,12 @@ function ladooDeliveryCharge(distanceKm) {
 const OUT_OF_RANGE_MESSAGE = 'Sorry Unavailable in your area. We are working to deliver soon!';
 const ADMIN_KEY = process.env.ADMIN_KEY;
 if (!ADMIN_KEY) throw new Error('ADMIN_KEY environment variable is required.');
+const ADMIN_KEY_DIGEST = crypto.createHash('sha256').update(ADMIN_KEY).digest();
+// Compares digests so the check takes the same time whatever the guess.
+function isAdmin(req) {
+  const supplied = crypto.createHash('sha256').update(String(req.headers['x-admin-key'] ?? '')).digest();
+  return crypto.timingSafeEqual(supplied, ADMIN_KEY_DIGEST);
+}
 
 const GSTIN = '29LXJPS8316L1ZC';
 // SAC 9963: accommodation, food and beverage services (restaurant service).
@@ -1422,7 +1428,7 @@ app.delete('/api/device-token', async (req, res) => {
 
 // POST /api/admin/device-token - register an admin console device
 app.post('/api/admin/device-token', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const { token, platform } = req.body || {};
   if (typeof token !== 'string' || token.trim().length < 20 || token.length > 4096) {
     return res.status(400).json({ error: 'A valid device token is required.' });
@@ -1437,14 +1443,14 @@ app.post('/api/admin/device-token', async (req, res) => {
 
 // GET /api/admin/drivers - list delivery drivers (requires admin key)
 app.get('/api/admin/drivers', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   res.json((db.data.drivers || []).map(publicDriver));
 });
 
 // POST /api/admin/drivers - create a driver login (requires admin key)
 app.post('/api/admin/drivers', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const { name, phone, password } = req.body || {};
   if (typeof name !== 'string' || !name.trim()) return res.status(400).json({ error: 'Driver name is required.' });
   if (typeof phone !== 'string' || !/^\d{10}$/.test(phone.trim())) {
@@ -1474,7 +1480,7 @@ app.post('/api/admin/drivers', async (req, res) => {
 
 // DELETE /api/admin/drivers/:id - revoke a driver and their sessions
 app.delete('/api/admin/drivers/:id', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   const driverId = Number(req.params.id);
   const before = (db.data.drivers || []).length;
@@ -1748,14 +1754,14 @@ app.post('/api/driver/deliveries/:id/delivered', async (req, res) => {
 
 // GET /api/admin/push-status - why notifications are or are not being delivered
 app.get('/api/admin/push-status', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   res.json(pushDiagnostics(db.data));
 });
 
 // POST /api/admin/broadcast - send a promotional notification to every customer
 app.post('/api/admin/broadcast', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
   const body = typeof req.body?.body === 'string' ? req.body.body.trim() : '';
   if (!title || title.length > 60) {
@@ -1851,7 +1857,7 @@ app.get('/api/store-config', async (req, res) => {
 
 // PUT /api/admin/weekly-menu - set the repeating Mon-Sat curry and rice for lunch and dinner
 app.put('/api/admin/weekly-menu', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const input = req.body?.weeklyMenu;
   if (!input || typeof input !== 'object') return res.status(400).json({ error: 'Weekly menu is required.' });
   for (const day of WEEKLY_MENU_DAYS) {
@@ -1876,7 +1882,7 @@ app.put('/api/admin/weekly-menu', async (req, res) => {
 
 // PATCH /api/admin/menu/:id - update price, availability and daily stock
 app.patch('/api/admin/menu/:id', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   const item = db.data.menu.find((candidate) => candidate.id === Number(req.params.id));
   if (!item) return res.status(404).json({ error: 'Menu item not found.' });
@@ -1917,15 +1923,15 @@ app.get('/api/holidays', async (req, res) => {
 
 // GET /api/admin/verify - check whether the supplied admin key is valid, without mutating anything
 app.get('/api/admin/verify', (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   res.json({ ok: true });
 });
 
 // POST /api/holidays - add a holiday (requires admin key)
-app.post('/api/holidays', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+app.post('/api/holidays', adminRateLimit, async (req, res) => {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const { date, name } = req.body || {};
@@ -1959,8 +1965,8 @@ app.post('/api/holidays', async (req, res) => {
 });
 
 // DELETE /api/holidays/:id - remove a holiday (requires admin key)
-app.delete('/api/holidays/:id', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+app.delete('/api/holidays/:id', adminRateLimit, async (req, res) => {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -1975,7 +1981,7 @@ app.delete('/api/holidays/:id', async (req, res) => {
 
 // GET /api/admin/settings - fetch subscription settings (requires admin key)
 app.get('/api/admin/settings', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -1984,7 +1990,7 @@ app.get('/api/admin/settings', async (req, res) => {
 
 // PATCH /api/admin/settings - update subscription settings (requires admin key)
 app.patch('/api/admin/settings', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const input = req.body || {};
@@ -2192,7 +2198,7 @@ app.post('/api/subscriptions/:id/skip-range', async (req, res) => {
 
 // GET /api/admin/subscriptions - list every user's Monthly and Weekly subscriptions (requires admin key)
 app.get('/api/admin/subscriptions', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -2215,7 +2221,7 @@ app.get('/api/admin/subscriptions', async (req, res) => {
 
 // POST /api/admin/subscriptions - manually add an already-paid subscription
 app.post('/api/admin/subscriptions', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const { userId, itemId, startDate } = req.body || {};
   const db = await getDb();
   const user = db.data.users.find((candidate) => candidate.id === Number(userId));
@@ -2264,7 +2270,7 @@ app.post('/api/admin/subscriptions', async (req, res) => {
 
 // PATCH /api/admin/subscriptions/:id - adjust a subscription's start date or duration (requires admin key)
 app.patch('/api/admin/subscriptions/:id', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -2297,7 +2303,7 @@ app.patch('/api/admin/subscriptions/:id', async (req, res) => {
 // A customer's own skip is bound by same-day cutoffs, but the kitchen needs to
 // fix a delivery that never happened, and that is always in the past.
 app.post('/api/admin/subscriptions/:id/meal', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -2340,7 +2346,7 @@ app.post('/api/admin/subscriptions/:id/meal', async (req, res) => {
 // to every subscriber due that meal. Marking them one by one invites missing
 // someone on the day it matters most.
 app.post('/api/admin/subscriptions/maintenance', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const { date, meals } = req.body || {};
@@ -2391,7 +2397,7 @@ app.post('/api/admin/subscriptions/maintenance', async (req, res) => {
 
 // PATCH /api/admin/subscriptions/:id/approve - make a pending subscription visible to the user (requires admin key)
 app.patch('/api/admin/subscriptions/:id/approve', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -2435,7 +2441,7 @@ app.patch('/api/admin/subscriptions/:id/approve', async (req, res) => {
 
 // GET /api/admin/users - list all registered users (requires admin key)
 app.get('/api/admin/users', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -2445,7 +2451,7 @@ app.get('/api/admin/users', async (req, res) => {
 // POST /api/admin/users/:id/referrer - attach a referral that was missed at
 // sign-up, then settle it if they have already ordered.
 app.post('/api/admin/users/:id/referrer', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   const user = db.data.users.find((entry) => entry.id === Number(req.params.id));
   if (!user) return res.status(404).json({ error: 'User not found.' });
@@ -2480,7 +2486,7 @@ app.post('/api/admin/users/:id/referrer', async (req, res) => {
 
 // POST /api/admin/users/:id/wallet - adjust a balance by hand (requires admin key)
 app.post('/api/admin/users/:id/wallet', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   const user = db.data.users.find((entry) => entry.id === Number(req.params.id));
   if (!user) return res.status(404).json({ error: 'User not found.' });
@@ -2510,7 +2516,7 @@ app.post('/api/admin/users/:id/wallet', async (req, res) => {
 
 // DELETE /api/admin/users/:id - remove a registered user and their sessions/subscriptions (requires admin key)
 app.delete('/api/admin/users/:id', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -2526,7 +2532,7 @@ app.delete('/api/admin/users/:id', async (req, res) => {
 
 // POST /api/admin/reset - erase customer, driver and order history (requires admin key)
 app.post('/api/admin/reset', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   if ((req.body || {}).confirm !== 'ERASE') {
     return res.status(400).json({ error: 'Type ERASE to confirm this cannot be undone.' });
   }
@@ -2567,7 +2573,7 @@ app.post('/api/admin/reset', async (req, res) => {
 
 // POST /api/admin/purge-test-data - remove every customer except the phones kept, with their orders
 app.post('/api/admin/purge-test-data', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const { keepPhones, confirm } = req.body || {};
   if (confirm !== 'DELETE') return res.status(400).json({ error: 'Type DELETE to confirm this cannot be undone.' });
   const phones = Array.isArray(keepPhones) ? [...new Set(keepPhones.map((phone) => String(phone).trim()))] : [];
@@ -2624,7 +2630,7 @@ app.post('/api/admin/purge-test-data', async (req, res) => {
 
 // GET /api/admin/password-reset-requests - list open reset requests
 app.get('/api/admin/password-reset-requests', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   const usersById = new Map(db.data.users.map((user) => [user.id, user]));
   const now = Date.now();
@@ -2642,7 +2648,7 @@ app.get('/api/admin/password-reset-requests', async (req, res) => {
 
 // POST /api/admin/password-reset-requests/:id/issue-key - issue a one-time key for the user
 app.post('/api/admin/password-reset-requests/:id/issue-key', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   db.data.passwordResetRequests ||= [];
   const resetRequest = db.data.passwordResetRequests.find((entry) => entry.id === req.params.id);
@@ -2661,7 +2667,7 @@ app.post('/api/admin/password-reset-requests/:id/issue-key', async (req, res) =>
 
 // GET /api/admin/orders - operational order queue
 app.get('/api/admin/orders', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const db = await getDb();
   res.json(db.data.orders
     .slice()
@@ -2671,7 +2677,7 @@ app.get('/api/admin/orders', async (req, res) => {
 
 // PATCH /api/admin/orders/:id/status - update fulfillment or refund status
 app.patch('/api/admin/orders/:id/status', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) return res.status(403).json({ error: 'Invalid admin key.' });
+  if (!isAdmin(req)) return res.status(403).json({ error: 'Invalid admin key.' });
   const allowedStatuses = ['paid', 'preparing', 'out_for_delivery', 'delivered', 'cancelled', 'refund_requested', 'refunded'];
   const { status } = req.body || {};
   if (!allowedStatuses.includes(status)) return res.status(400).json({ error: 'Invalid order status.' });
@@ -3239,7 +3245,7 @@ app.get('/api/feedback', async (req, res) => {
 
 // GET /api/admin/feedback - the kitchen's inbox
 app.get('/api/admin/feedback', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
@@ -3253,7 +3259,7 @@ app.get('/api/admin/feedback', async (req, res) => {
 
 // POST /api/admin/feedback/:id/handled - mark one as dealt with
 app.post('/api/admin/feedback/:id/handled', async (req, res) => {
-  if (req.headers['x-admin-key'] !== ADMIN_KEY) {
+  if (!isAdmin(req)) {
     return res.status(403).json({ error: 'Invalid admin key.' });
   }
   const db = await getDb();
