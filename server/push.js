@@ -22,11 +22,10 @@ function getMessaging() {
       initError = new Error('No Firebase credentials configured.');
       return null;
     }
-    const admin = require('firebase-admin');
-    if (!admin.apps.length) {
-      admin.initializeApp({ credential: admin.credential.cert(credential) });
-    }
-    messaging = admin.messaging();
+    const { cert, getApps, initializeApp } = require('firebase-admin/app');
+    const { getMessaging: messagingFor } = require('firebase-admin/messaging');
+    const app = getApps()[0] || initializeApp({ credential: cert(credential) });
+    messaging = messagingFor(app);
   } catch (error) {
     initError = error;
     console.warn('[push] disabled:', error.message);
