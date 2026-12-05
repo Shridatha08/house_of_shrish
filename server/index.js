@@ -324,7 +324,35 @@ app.use((req, res, next) => {
 });
 
 const authRateLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 10 });
-const adminRateLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 30, key: (req) => req.ip });
+
+// Caps wrong admin-key guesses per address. Requests with the right key are
+// not counted: the console loads several lists at once, so counting them locked
+// the admin out of their own console. Once an address is blocked even the
+// right key is refused, so the lockout cannot be used to test guesses.
+function adminKeyLimit({ windowMs, maxFailures }) {
+  const failures = new Map();
+  return (req, res, next) => {
+    const now = Date.now();
+    let bucket = failures.get(req.ip);
+    if (bucket && bucket.resetAt <= now) {
+      failures.delete(req.ip);
+      bucket = undefined;
+    }
+    if (bucket && bucket.count >= maxFailures) {
+      res.set('Retry-After', Math.ceil((bucket.resetAt - now) / 1000));
+      return res.status(429).json({ error: 'Too many attempts. Please try again later.' });
+    }
+    if (!isAdmin(req)) {
+      if (failures.size > 1000) {
+        for (const [ip, value] of failures) if (value.resetAt <= now) failures.delete(ip);
+      }
+      if (bucket) bucket.count += 1;
+      else failures.set(req.ip, { count: 1, resetAt: now + windowMs });
+    }
+    next();
+  };
+}
+const adminRateLimit = adminKeyLimit({ windowMs: 15 * 60 * 1000, maxFailures: 10 });
 // Deliberately loose: Indian mobile carriers put many real customers behind one
 // NAT address, so this is only a backstop against a flood. The per-customer cap
 // on unsettled orders is what actually protects kitchen capacity.

@@ -3237,3 +3237,24 @@ test('purging test data keeps only the chosen customers and their orders', async
   assert.equal(after.deviceTokens.some((entry) => entry.isAdmin), true);
   assert.equal(after.drivers.length, 1, 'drivers are not customer data');
 });
+
+test('admin rate limit counts wrong keys, not a busy console', () => {
+  const app = application();
+  const limit = app.context.adminKeyLimit({ windowMs: 15 * 60 * 1000, maxFailures: 3 });
+  const call = (key, ip = '1.2.3.4') => {
+    const response = { code: 200, headers: {}, set(name, value) { this.headers[name] = value; }, status(code) { this.code = code; return this; }, json(value) { this.body = value; return this; } };
+    let passed = false;
+    limit({ ip, headers: key === undefined ? {} : { 'x-admin-key': key } }, response, () => { passed = true; });
+    return passed ? 'next' : response.code;
+  };
+
+  for (let i = 0; i < 100; i++) assert.equal(call('test-admin'), 'next', 'the right key is never counted');
+
+  for (let i = 0; i < 3; i++) assert.equal(call('guess'), 'next');
+  assert.equal(call('guess'), 429);
+  assert.equal(call('test-admin'), 429, 'a blocked address cannot use the lockout to test guesses');
+  assert.equal(call(undefined, '5.6.7.8'), 'next', 'other addresses are unaffected');
+
+  app.clock('2026-10-10T04:16:00Z');
+  assert.equal(call('test-admin'), 'next', 'the block lifts after the window');
+});
