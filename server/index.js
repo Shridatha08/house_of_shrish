@@ -878,8 +878,16 @@ function isValidDateString(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
+// "HH:mm-HH:mm" in IST, ending after it starts.
 function isValidTimeSlot(value) {
-  return ['11:00-13:00', '18:00-20:00'].includes(value);
+  const match = typeof value === 'string' && /^(([01]\d|2[0-3]):[0-5]\d)-(([01]\d|2[0-3]):[0-5]\d)$/.exec(value);
+  return Boolean(match) && match[1] < match[3];
+}
+
+// Clients read the first slot as lunch and the second as dinner, so both
+// are required and lunch has to come first.
+function validDeliveryTimeSlots(slots) {
+  return Array.isArray(slots) && slots.length === 2 && slots.every(isValidTimeSlot) && slots[0] < slots[1];
 }
 
 function getSettings(data) {
@@ -2055,6 +2063,10 @@ app.patch('/api/admin/settings', async (req, res) => {
       !validTime.test(lunchCutoffTime) || !validTime.test(dinnerCutoffTime) || lunchCutoffTime >= dinnerCutoffTime) {
     return res.status(400).json({ error: 'Enter valid IST cutoffs, with lunch earlier than dinner.' });
   }
+  const deliveryTimeSlots = input.deliveryTimeSlots ?? settings.deliveryTimeSlots;
+  if (!validDeliveryTimeSlots(deliveryTimeSlots)) {
+    return res.status(400).json({ error: 'Enter lunch and dinner delivery windows, each ending after it starts, with lunch first.' });
+  }
   const upiId = input.upiId === undefined ? settings.upiId : String(input.upiId).trim();
   if (!UPI_ID_PATTERN.test(upiId)) {
     return res.status(400).json({ error: 'Enter a valid UPI ID, like name@bank.' });
@@ -2073,7 +2085,7 @@ app.patch('/api/admin/settings', async (req, res) => {
     dailyOrderCapacity: Number.isInteger(Number(input.dailyOrderCapacity)) && Number(input.dailyOrderCapacity) > 0 ? Number(input.dailyOrderCapacity) : settings.dailyOrderCapacity,
     lunchCutoffTime,
     dinnerCutoffTime,
-    deliveryTimeSlots: Array.isArray(input.deliveryTimeSlots) && input.deliveryTimeSlots.length > 0 ? input.deliveryTimeSlots.filter(isValidTimeSlot) : settings.deliveryTimeSlots,
+    deliveryTimeSlots,
     onlinePaymentEnabled,
     upiId
   };

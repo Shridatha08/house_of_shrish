@@ -3258,3 +3258,28 @@ test('admin rate limit counts wrong keys, not a busy console', () => {
   app.clock('2026-10-10T04:16:00Z');
   assert.equal(call('test-admin'), 'next', 'the block lifts after the window');
 });
+
+test('the admin sets lunch and dinner delivery windows customers see', async () => {
+  const app = application();
+  const save = (deliveryTimeSlots) => app.request('patch', '/api/admin/settings', { subscriptionWorkingDays: 2, deliveryTimeSlots }, {}, adminHeaders);
+
+  const saved = await save(['12:30-14:00', '19:00-21:15']);
+  assert.equal(saved.code, 200);
+  assert.deepEqual(saved.body.deliveryTimeSlots, ['12:30-14:00', '19:00-21:15']);
+  assert.deepEqual((await app.request('get', '/api/store-config', {}, {}, {})).body.deliveryTimeSlots, ['12:30-14:00', '19:00-21:15']);
+
+  for (const slots of [
+    ['12:30-14:00'],
+    ['14:00-12:30', '19:00-21:00'],
+    ['19:00-21:00', '12:30-14:00'],
+    ['12:30-14:00', '25:00-26:00'],
+    '12:30-14:00,19:00-21:00'
+  ]) {
+    const refused = await save(slots);
+    assert.equal(refused.code, 400, JSON.stringify(slots));
+    assert.match(refused.body.error, /delivery windows/);
+  }
+  assert.deepEqual(app.state().settings.deliveryTimeSlots, ['12:30-14:00', '19:00-21:15'], 'a refused save changes nothing');
+
+  assert.equal((await app.request('patch', '/api/admin/settings', { subscriptionWorkingDays: 3 }, {}, adminHeaders)).code, 200, 'other settings save without resending the windows');
+});
